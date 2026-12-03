@@ -1,0 +1,75 @@
+import { open, stat } from "node:fs/promises";
+
+export type Provider = "claude" | "codex";
+
+interface Tokens { input: number; cached: number; output: number }
+
+export interface UsageState extends Tokens {
+  offset: number;
+  /** Claude writes one line per content block, each repeating the message's usage. */
+  byMessage: Map<string, Tokens>;
+  ttlSeconds?: number;
+  lastAt?: number;
+}
+
+export function emptyState(): UsageState {
+  return { input: 0, cached: 0, output: 0, offset: 0, byMessage: new Map() };
+}
+
+const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+
+export function applyLine(state: UsageState, provider: Provider, line: string): void {
+  if (!line.trim()) return;
+  let entry: any;
+  try { entry = JSON.parse(line); } catch { return; }
+  if (provider === "codex") {
+    const total = entry?.type === "event_msg" && entry.payload?.type === "token_count" ? entry.payload.info?.total_token_usage : undefined;
+    if (!total) return;
+    state.input = num(total.input_tokens);
+    state.cached = num(total.cached_input_tokens);
+    state.output = num(total.output_tokens);
+    return;
+  }
+  const usage = entry?.type === "assistant" && !entry.isSidechain ? entry.message?.usage : undefined;
+  if (!usage) return;
+  const read = num(usage.cache_read_input_tokens);
+  const written = num(usage.cache_creation_input_tokens);
+  const next = { input: num(usage.input_tokens) + read + written, cached: read, output: num(usage.output_tokens) };
+  const id = String(entry.message.id ?? entry.uuid);
+  const prev = state.byMessage.get(id) ?? { input: 0, cached: 0, output: 0 };
+  state.byMessage.set(id, next);
+  state.input += next.input - prev.input;
+  state.cached += next.cached - prev.cached;
+  state.output += next.output - prev.output;
+  const at = Date.parse(entry.timestamp);
+  if (Number.isFinite(at) && at > (state.lastAt ?? 0)) state.lastAt = at;
+  if (written > 0) state.ttlSeconds = num(usage.cache_creation?.ephemeral_1h_input_tokens) > 0 ? 3600 : 300;
+}
+
+const CHUNK_BYTES = 1 << 20;
+
+/** Reads only whole lines appended since the last call; a trailing partial line is read again next time. A shrunk file is read again from the start. */
+export async function readAppended(path: string, provider: Provider, state: UsageState): Promise<UsageState> {
+  const { size } = await stat(path);
+  if (size < state.offset) state = emptyState();
+  if (size === state.offset) return state;
+  const file = await open(path, "r");
+  try {
+    let pending = Buffer.alloc(0);
+    for (let position = state.offset; position < size;) {
+      const chunk = Buffer.alloc(Math.min(CHUNK_BYTES, size - position));
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, position);
+      if (!bytesRead) break;
+      position += bytesRead;
+      const data = Buffer.concat([pending, chunk.subarray(0, bytesRead)]);
+      const end = data.lastIndexOf(0x0a);
+      if (end < 0) { pending = data; continue; }
+      for (const line of data.toString("utf8", 0, end).split("\n")) applyLine(state, provider, line);
+      state.offset += end + 1;
+      pending = data.subarray(end + 1);
+    }
+    return state;
+  } finally {
+    await file.close();
+  }
+}
