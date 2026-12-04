@@ -1,8 +1,8 @@
 {
   "id": "paseo-cache-plugin",
   "name": "Prompt cache",
-  "description": "Shows each Claude and Codex agent's prompt cache hit rate and TTL in its composer.",
-  "media": ["assets/composer.png"],
+  "description": "Shows each Claude, Codex, and Antigravity agent's prompt cache hit rate and TTL in its composer.",
+  "media": ["assets/composer-claude.webp", "assets/composer-antigravity.webp"],
   "requirements": {
     "paseo": ">=0.18.2"
   }
