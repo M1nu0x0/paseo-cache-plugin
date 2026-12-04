@@ -1,8 +1,9 @@
 {
   "id": "paseo-cache-plugin",
-  "media": [],
+  "name": "Prompt cache",
+  "description": "Shows each Claude and Codex agent's prompt cache hit rate and TTL in its composer.",
+  "media": ["assets/composer.png"],
   "requirements": {
     "paseo": ">=0.18.2"
-  },
-  "name": "Prompt cache"
+  }
 }

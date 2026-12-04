@@ -16,6 +16,7 @@
     "index.server.ts",
     "server/",
     "shared/",
+    "assets/",
     "README.md",
     "LICENSE"
   ],
