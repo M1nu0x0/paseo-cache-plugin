@@ -4,6 +4,7 @@ import { mkdtemp, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyLine, emptyState, readAppended } from "../server/usage.ts";
+import { extractSessionIds } from "../server/agents.ts";
 import { pillLabel } from "../shared/format.ts";
 
 const claudeLine = (id: string, usage: object, extra: object = {}) =>
@@ -60,10 +61,54 @@ test("pill label shows ttl only for claude", () => {
   const claude = pillLabel({ ...base, provider: "claude", ttlSeconds: 3600, lastAt }, lastAt + 18 * 60_000);
   const cold = pillLabel({ ...base, provider: "claude", ttlSeconds: 300, lastAt }, lastAt + 301_000);
   const codex = pillLabel({ ...base, provider: "codex" }, lastAt);
+  const antigravity = pillLabel({ ...base, provider: "antigravity" }, lastAt);
 
   assert.equal(claude, "42m/1h · 87.0%");
   assert.equal(cold, "cold/5m · 87.0%");
   assert.equal(codex, "87.0% hit");
+  assert.equal(antigravity, "87.0% hit");
+});
+
+test("antigravity totals sum planner steps, add cache_read into input, and dedup step_index", () => {
+  const state = emptyState();
+  const planner = (step_index: number, tokens: object) =>
+    JSON.stringify({ step_index, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", ...tokens });
+
+  applyLine(state, "antigravity", JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "hi" }));
+  applyLine(state, "antigravity", planner(1, { input_tokens: 25_000, cache_read_tokens: 0, output_tokens: 500 }));
+  applyLine(state, "antigravity", planner(6, { input_tokens: 10_000, cache_read_tokens: 25_000, output_tokens: 200 }));
+  applyLine(state, "antigravity", planner(6, { input_tokens: 10_000, cache_read_tokens: 25_000, output_tokens: 300 }));
+  applyLine(state, "antigravity", planner(9, {}));
+
+  assert.deepEqual([state.input, state.cached, state.output], [60_000, 25_000, 800]);
+});
+
+test("extractSessionIds unwraps antigravity plugin persistence and filters unsafe segments", () => {
+  assert.deepEqual(
+    extractSessionIds("antigravity", {
+      sessionId: 'plugin:{"version":1,"data":{"sessionId":"7912abaf-0bee-4e7c-b150-1f57cb5df528"}}',
+      metadata: {
+        pluginProviderPersistence: {
+          version: 1,
+          data: { sessionId: "7912abaf-0bee-4e7c-b150-1f57cb5df528" },
+        },
+      },
+    }),
+    ["7912abaf-0bee-4e7c-b150-1f57cb5df528"],
+  );
+  assert.deepEqual(
+    extractSessionIds("antigravity", {
+      sessionId: 'plugin:{"version":1,"data":{"conversationId":"legacy-conv-1"}}',
+    }),
+    ["legacy-conv-1"],
+  );
+  assert.deepEqual(
+    extractSessionIds("antigravity", {
+      sessionId: "../escape",
+      nativeHandle: "safe_id-2",
+    }),
+    ["safe_id-2"],
+  );
 });
 
 test("readAppended reads lines longer than one chunk with multibyte text", async () => {

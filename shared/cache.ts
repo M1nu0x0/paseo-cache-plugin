@@ -4,7 +4,7 @@ import { z } from "zod";
 export const agentCacheSchema = z.object({
   agentId: z.string(),
   workspaceId: z.string(),
-  provider: z.enum(["claude", "codex"]),
+  provider: z.enum(["claude", "codex", "antigravity"]),
   /** Session totals. `input` includes cached tokens, so hit rate is cached / input. */
   input: z.number(),
   cached: z.number(),

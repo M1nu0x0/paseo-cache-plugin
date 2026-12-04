@@ -14,19 +14,51 @@ export interface LiveAgent {
 const paseoHome = () => process.env.PASEO_HOME || join(homedir(), ".paseo");
 const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
+const antigravityHome = () => process.env.ANTIGRAVITY_HOME || join(homedir(), ".gemini", "antigravity-cli");
 
-/** Unarchived Claude and Codex agents from the daemon's agent records on this host. */
+const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+function normalizeProvider(provider: unknown): Provider | undefined {
+  if (provider === "claude" || provider === "codex") return provider;
+  if (provider === "antigravity" || provider === "agy") return "antigravity";
+  return undefined;
+}
+
+export function extractSessionIds(provider: Provider, persistence: any): string[] {
+  if (provider !== "antigravity") {
+    return [...new Set([persistence?.sessionId, persistence?.nativeHandle].filter((id): id is string => typeof id === "string" && id.length > 0))];
+  }
+  const candidates: unknown[] = [
+    persistence?.metadata?.pluginProviderPersistence?.data?.sessionId,
+    persistence?.metadata?.pluginProviderPersistence?.data?.conversationId,
+  ];
+  for (const raw of [persistence?.sessionId, persistence?.nativeHandle]) {
+    if (typeof raw !== "string" || !raw) continue;
+    if (raw.startsWith("plugin:")) {
+      try {
+        const parsed = JSON.parse(raw.slice("plugin:".length));
+        candidates.push(parsed?.data?.sessionId, parsed?.data?.conversationId);
+      } catch {}
+    } else {
+      candidates.push(raw);
+    }
+  }
+  return [...new Set(candidates.filter((id): id is string => typeof id === "string" && id !== "." && id !== ".." && SAFE_SEGMENT.test(id)))];
+}
+
+/** Unarchived Claude, Codex, and Antigravity agents from the daemon's agent records on this host. */
 export async function listAgents(): Promise<LiveAgent[]> {
   const root = join(paseoHome(), "agents");
   const files = await readdir(root, { recursive: true }).catch(() => [] as string[]);
   const agents = await Promise.all(files.filter((file) => file.endsWith(".json")).map(async (file) => {
     try {
       const record = JSON.parse(await readFile(join(root, file), "utf8"));
-      if (record.archivedAt || (record.provider !== "claude" && record.provider !== "codex") || !record.workspaceId) return null;
+      const provider = normalizeProvider(record.provider);
+      if (record.archivedAt || !provider || !record.workspaceId) return null;
       const persistence = record.persistence ?? {};
-      const sessionIds = [...new Set([persistence.sessionId, persistence.nativeHandle].filter((id) => typeof id === "string" && id))];
+      const sessionIds = extractSessionIds(provider, persistence);
       if (!sessionIds.length) return null;
-      return { id: record.id, workspaceId: record.workspaceId, provider: record.provider, cwd: persistence.metadata?.cwd ?? record.cwd, sessionIds } as LiveAgent;
+      return { id: record.id, workspaceId: record.workspaceId, provider, cwd: persistence.metadata?.cwd ?? record.cwd, sessionIds } as LiveAgent;
     } catch {
       return null;
     }
@@ -52,6 +84,14 @@ export async function findTranscript(agent: LiveAgent): Promise<string | undefin
         const path = join(projects, dir, `${id}.jsonl`);
         if (await exists(path)) return path;
       }
+    }
+    return undefined;
+  }
+  if (agent.provider === "antigravity") {
+    const brain = join(antigravityHome(), "brain");
+    for (const id of agent.sessionIds) {
+      const path = join(brain, id, ".system_generated", "logs", "transcript.jsonl");
+      if (await exists(path)) return path;
     }
     return undefined;
   }

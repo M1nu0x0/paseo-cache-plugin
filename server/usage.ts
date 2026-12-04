@@ -1,12 +1,12 @@
 import { open, stat } from "node:fs/promises";
 
-export type Provider = "claude" | "codex";
+export type Provider = "claude" | "codex" | "antigravity";
 
 interface Tokens { input: number; cached: number; output: number }
 
 export interface UsageState extends Tokens {
   offset: number;
-  /** Claude writes one line per content block, each repeating the message's usage. */
+  /** Per-message or per-step dedup (Claude repeats message usage per block; Antigravity keys by step_index). */
   byMessage: Map<string, Tokens>;
   ttlSeconds?: number;
   lastAt?: number;
@@ -28,6 +28,19 @@ export function applyLine(state: UsageState, provider: Provider, line: string): 
     state.input = num(total.input_tokens);
     state.cached = num(total.cached_input_tokens);
     state.output = num(total.output_tokens);
+    return;
+  }
+  if (provider === "antigravity") {
+    if (entry?.type !== "PLANNER_RESPONSE") return;
+    if (typeof entry.input_tokens !== "number" && typeof entry.cache_read_tokens !== "number" && typeof entry.output_tokens !== "number") return;
+    const read = num(entry.cache_read_tokens);
+    const next = { input: num(entry.input_tokens) + read, cached: read, output: num(entry.output_tokens) };
+    const id = entry.step_index != null ? String(entry.step_index) : undefined;
+    const prev = id !== undefined ? (state.byMessage.get(id) ?? { input: 0, cached: 0, output: 0 }) : { input: 0, cached: 0, output: 0 };
+    if (id !== undefined) state.byMessage.set(id, next);
+    state.input += next.input - prev.input;
+    state.cached += next.cached - prev.cached;
+    state.output += next.output - prev.output;
     return;
   }
   const usage = entry?.type === "assistant" && !entry.isSidechain ? entry.message?.usage : undefined;
