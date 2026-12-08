@@ -1,4 +1,4 @@
-import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { findTranscript, listAgents, type LiveAgent } from "./server/agents";
 import { emptyState, readAppended, type UsageState } from "./server/usage";
 import { cacheStatsRpc, type AgentCache } from "./shared/cache";
@@ -13,8 +13,8 @@ export default function contribute(server: PluginServerContext) {
   const states = new Map<string, UsageState>();
   let queue: Promise<unknown> = Promise.resolve();
 
-  async function collect() {
-    const agents = await listAgents();
+  async function collect(paseo: PluginHandlerContext["paseo"]) {
+    const agents = await listAgents(paseo);
     const keys = new Set(agents.map(keyOf));
     for (const map of [paths, misses]) for (const key of map.keys()) if (!keys.has(key)) map.delete(key);
     const live = new Set(paths.values());
@@ -46,8 +46,8 @@ export default function contribute(server: PluginServerContext) {
   }
 
   // Clients poll on their own timers; concurrent reads of one state would advance its offset twice.
-  server.handle(cacheStatsRpc, () => {
-    const run = queue.then(collect);
+  server.handle(cacheStatsRpc, (_input, { paseo }) => {
+    const run = queue.then(() => collect(paseo));
     queue = run.catch(() => {});
     return run;
   });

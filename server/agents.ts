@@ -1,7 +1,10 @@
-import { readdir, readFile, access } from "node:fs/promises";
+import { readdir, access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { Provider } from "./usage";
+
+type PaseoApi = PluginHandlerContext["paseo"];
 
 export interface LiveAgent {
   id: string;
@@ -11,7 +14,6 @@ export interface LiveAgent {
   sessionIds: string[];
 }
 
-const paseoHome = () => process.env.PASEO_HOME || join(homedir(), ".paseo");
 const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
 const antigravityHome = () => process.env.ANTIGRAVITY_HOME || join(homedir(), ".gemini", "antigravity-cli");
@@ -46,24 +48,22 @@ export function extractSessionIds(provider: Provider, persistence: any): string[
   return [...new Set(candidates.filter((id): id is string => typeof id === "string" && id !== "." && id !== ".." && SAFE_SEGMENT.test(id)))];
 }
 
-/** Unarchived Claude, Codex, and Antigravity agents from the daemon's agent records on this host. */
-export async function listAgents(): Promise<LiveAgent[]> {
-  const root = join(paseoHome(), "agents");
-  const files = await readdir(root, { recursive: true }).catch(() => [] as string[]);
-  const agents = await Promise.all(files.filter((file) => file.endsWith(".json")).map(async (file) => {
-    try {
-      const record = JSON.parse(await readFile(join(root, file), "utf8"));
-      const provider = normalizeProvider(record.provider);
-      if (record.archivedAt || !provider || !record.workspaceId) return null;
-      const persistence = record.persistence ?? {};
+/** Unarchived Claude, Codex, and Antigravity agents, from the daemon's public agent list. */
+export async function listAgents(paseo: PaseoApi): Promise<LiveAgent[]> {
+  const agents: LiveAgent[] = [];
+  let cursor: string | undefined;
+  do {
+    const { entries, pageInfo } = await paseo.agents.list({ page: { limit: 200, cursor } });
+    for (const { agent } of entries) {
+      const provider = normalizeProvider(agent.provider);
+      if (agent.archivedAt || !provider || !agent.workspaceId) continue;
+      const persistence: any = agent.persistence ?? {};
       const sessionIds = extractSessionIds(provider, persistence);
-      if (!sessionIds.length) return null;
-      return { id: record.id, workspaceId: record.workspaceId, provider, cwd: persistence.metadata?.cwd ?? record.cwd, sessionIds } as LiveAgent;
-    } catch {
-      return null;
+      if (sessionIds.length) agents.push({ id: agent.id, workspaceId: agent.workspaceId, provider, cwd: persistence.metadata?.cwd ?? agent.cwd, sessionIds });
     }
-  }));
-  return agents.filter((agent): agent is LiveAgent => agent !== null);
+    cursor = pageInfo.hasMore ? pageInfo.nextCursor ?? undefined : undefined;
+  } while (cursor);
+  return agents;
 }
 
 const exists = (path: string) => access(path).then(() => true, () => false);

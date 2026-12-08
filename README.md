@@ -17,7 +17,7 @@ Input includes cached tokens, so hit rate is cached divided by input.
 ## Requirements
 
 - Paseo `>=0.18.2`.
-- The plugin lists agents from the daemon's agent records in `$PASEO_HOME/agents` (default `~/.paseo/agents`). That format is internal to Paseo, so a Paseo update may stop the pills from showing until the plugin is updated.
+- The plugin lists agents through Paseo's plugin API (`paseo.agents.list()`). The transcript formats belong to each provider, so a provider update may stop the pills from showing until the plugin is updated.
 
 ## Development
 

@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyLine, emptyState, readAppended } from "../server/usage.ts";
-import { extractSessionIds } from "../server/agents.ts";
+import { extractSessionIds, listAgents } from "../server/agents.ts";
 import { pillLabel } from "../shared/format.ts";
 
 const claudeLine = (id: string, usage: object, extra: object = {}) =>
@@ -109,6 +109,22 @@ test("extractSessionIds unwraps antigravity plugin persistence and filters unsaf
     }),
     ["safe_id-2"],
   );
+});
+
+test("listAgents pages through the public agent list and keeps unarchived known providers", async () => {
+  const agent = (id: string, extra: object = {}) =>
+    ({ agent: { id, provider: "claude", cwd: "/w", workspaceId: "ws", archivedAt: null, persistence: { sessionId: `s-${id}` }, ...extra } });
+  const pages: Record<string, object> = {
+    first: { entries: [agent("a1"), agent("a2", { archivedAt: "2026-12-01T00:00:00Z" }), agent("a3", { provider: "opencode" })], pageInfo: { hasMore: true, nextCursor: "c2" } },
+    c2: { entries: [agent("a4", { workspaceId: undefined }), agent("a5", { provider: "agy", persistence: { sessionId: "conv-5" } })], pageInfo: { hasMore: false, nextCursor: null } },
+  };
+  const cursors: (string | undefined)[] = [];
+  const paseo = { agents: { list: async ({ page }: any) => { cursors.push(page.cursor); return pages[page.cursor ?? "first"]; } } } as any;
+
+  const agents = await listAgents(paseo);
+
+  assert.deepEqual(cursors, [undefined, "c2"]);
+  assert.deepEqual(agents.map((a) => [a.id, a.provider, a.sessionIds]), [["a1", "claude", ["s-a1"]], ["a5", "antigravity", ["conv-5"]]]);
 });
 
 test("readAppended reads lines longer than one chunk with multibyte text", async () => {
