@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { applyLine, emptyState, readAppended, readOpencode } from "../server/usage.ts";
+import { applyLine, emptyState, readAppended, snapshotReader } from "../server/usage.ts";
 import { extractSessionIds, findTranscript, listAgents } from "../server/agents.ts";
 import { pillLabel } from "../shared/format.ts";
 
@@ -116,7 +116,7 @@ test("listAgents pages through the public agent list and keeps unarchived known 
   const agent = (id: string, extra: object = {}) =>
     ({ agent: { id, provider: "claude", cwd: "/w", workspaceId: "ws", archivedAt: null, persistence: { sessionId: `s-${id}` }, ...extra } });
   const pages: Record<string, object> = {
-    first: { entries: [agent("a1"), agent("a2", { archivedAt: "2026-12-01T00:00:00Z" }), agent("a3", { provider: "omp" }), agent("a6", { provider: "opencode" })], pageInfo: { hasMore: true, nextCursor: "c2" } },
+    first: { entries: [agent("a1"), agent("a2", { archivedAt: "2026-12-01T00:00:00Z" }), agent("a3", { provider: "grok" }), agent("a6", { provider: "opencode" })], pageInfo: { hasMore: true, nextCursor: "c2" } },
     c2: { entries: [agent("a4", { workspaceId: undefined }), agent("a5", { provider: "agy", persistence: { sessionId: "conv-5" } })], pageInfo: { hasMore: false, nextCursor: null } },
   };
   const cursors: (string | undefined)[] = [];
@@ -152,8 +152,9 @@ test("opencode totals come from the session row, with cache reads and writes add
     const path = await findTranscript({ id: "a", workspaceId: "ws", provider: "opencode", cwd: "/w", sessionIds: ["ses_1"] });
 
     assert.equal(path, join(data, "opencode", "opencode.db"));
-    assert.deepEqual(await readOpencode(path!, ["ses_missing", "ses_1"]), { input: 92476, cached: 75776, output: 946 });
-    assert.equal(await readOpencode(path!, ["ses_missing"]), undefined);
+    const read = snapshotReader("opencode", path!)!;
+    assert.deepEqual(await read(path!, ["ses_missing", "ses_1"]), { input: 92476, cached: 75776, output: 946 });
+    assert.equal(await read(path!, ["ses_missing"]), undefined);
   } finally {
     for (const [key, value] of [["XDG_DATA_HOME", before.data], ["OPENCODE_DB", before.db]] as const) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;

@@ -1,6 +1,6 @@
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { findTranscript, listAgents, type LiveAgent } from "./server/agents";
-import { emptyState, readAppended, readOpencode, type UsageState } from "./server/usage";
+import { emptyState, readAppended, snapshotReader, type UsageState } from "./server/usage";
 import { cacheStatsRpc, type AgentCache } from "./shared/cache";
 
 const MISS_RETRY_MS = 60_000;
@@ -30,13 +30,16 @@ export default function contribute(server: PluginServerContext) {
         paths.set(key, path);
       }
       try {
-        if (agent.provider === "opencode") {
-          // Every OpenCode agent shares one database, so nothing is kept in `states`, which is keyed by path.
-          const totals = await readOpencode(path, agent.sessionIds);
+        const snapshot = snapshotReader(agent.provider, path);
+        if (snapshot) {
+          // Agents can share one database, so nothing is kept in `states`, which is keyed by path.
+          const totals = await snapshot(path, agent.sessionIds);
           return totals ? { agentId: agent.id, workspaceId: agent.workspaceId, provider: agent.provider, ...totals } : null;
         }
         const state = await readAppended(path, agent.provider, states.get(path) ?? emptyState());
         states.set(path, state);
+        // Qoder writes zeros for its managed models; a pill with no numbers says nothing.
+        if (agent.provider === "qoder" && !state.input && !state.output) return null;
         return {
           agentId: agent.id, workspaceId: agent.workspaceId, provider: agent.provider,
           input: state.input, cached: state.cached, output: state.output,
