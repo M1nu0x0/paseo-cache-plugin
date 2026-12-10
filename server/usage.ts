@@ -1,6 +1,6 @@
 import { open, stat } from "node:fs/promises";
 
-export type Provider = "claude" | "codex" | "antigravity";
+export type Provider = "claude" | "codex" | "antigravity" | "opencode";
 
 interface Tokens { input: number; cached: number; output: number }
 
@@ -57,6 +57,25 @@ export function applyLine(state: UsageState, provider: Provider, line: string): 
   const at = Date.parse(entry.timestamp);
   if (Number.isFinite(at) && at > (state.lastAt ?? 0)) state.lastAt = at;
   if (written > 0) state.ttlSeconds = num(usage.cache_creation?.ephemeral_1h_input_tokens) > 0 ? 3600 : 300;
+}
+
+/** OpenCode keeps session totals in SQLite. Its input leaves out cache reads and writes, and its output leaves out reasoning. */
+export async function readOpencode(path: string, sessionIds: string[]): Promise<Tokens | undefined> {
+  // Imported here so a runtime without node:sqlite (Node < 22.5) loses only OpenCode.
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const query = db.prepare("SELECT tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write FROM session_v2 WHERE id = ?");
+    for (const id of sessionIds) {
+      const row = query.get(id);
+      if (!row) continue;
+      const read = num(row.tokens_cache_read);
+      return { input: num(row.tokens_input) + read + num(row.tokens_cache_write), cached: read, output: num(row.tokens_output) + num(row.tokens_reasoning) };
+    }
+    return undefined;
+  } finally {
+    db.close();
+  }
 }
 
 const CHUNK_BYTES = 1 << 20;
