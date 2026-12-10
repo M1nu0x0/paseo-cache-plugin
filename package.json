@@ -1,7 +1,7 @@
 {
   "name": "paseo-cache-plugin",
   "version": "0.2.1",
-  "description": "Paseo plugin that shows each Claude, Codex, Antigravity, and OpenCode agent's prompt cache hit rate and TTL in its composer.",
+  "description": "Paseo plugin that shows an agent's prompt cache hit rate in its composer, for Claude, Codex, Antigravity, OpenCode, and 18 more harnesses.",
   "license": "MIT",
   "repository": {
     "type": "git",
