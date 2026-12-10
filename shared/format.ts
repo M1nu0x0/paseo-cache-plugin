@@ -10,7 +10,7 @@ export function hitRate(stats: AgentCache): string {
   return stats.input > 0 ? `${((stats.cached / stats.input) * 100).toFixed(1)}%` : "–";
 }
 
-/** `42m/1h`, `40s/5m`, `cold/1h`; undefined for Codex, Antigravity, or before the first cache write. */
+/** `42m/1h`, `40s/5m`, `cold/1h`; undefined for Codex, Antigravity, OpenCode, or before the first cache write. */
 export function ttlText(stats: AgentCache, now: number): string | undefined {
   if (stats.provider !== "claude" || !stats.ttlSeconds || !stats.lastAt) return undefined;
   const kind = stats.ttlSeconds >= 3600 ? "1h" : "5m";

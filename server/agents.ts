@@ -1,6 +1,6 @@
 import { readdir, access } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type { Provider } from "./usage";
 
@@ -18,10 +18,13 @@ const claudeHome = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".clau
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
 const antigravityHome = () => process.env.ANTIGRAVITY_HOME || join(homedir(), ".gemini", "antigravity-cli");
 
+// shortcut: preview-channel builds name the file opencode-<channel>.db and are not found, add them if someone runs one.
+const opencodeDb = () => resolve(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode", process.env.OPENCODE_DB || "opencode.db");
+
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
 function normalizeProvider(provider: unknown): Provider | undefined {
-  if (provider === "claude" || provider === "codex") return provider;
+  if (provider === "claude" || provider === "codex" || provider === "opencode") return provider;
   if (provider === "antigravity" || provider === "agy") return "antigravity";
   return undefined;
 }
@@ -48,7 +51,7 @@ export function extractSessionIds(provider: Provider, persistence: any): string[
   return [...new Set(candidates.filter((id): id is string => typeof id === "string" && id !== "." && id !== ".." && SAFE_SEGMENT.test(id)))];
 }
 
-/** Unarchived Claude, Codex, and Antigravity agents, from the daemon's public agent list. */
+/** Unarchived Claude, Codex, Antigravity, and OpenCode agents, from the daemon's public agent list. */
 export async function listAgents(paseo: PaseoApi): Promise<LiveAgent[]> {
   const agents: LiveAgent[] = [];
   let cursor: string | undefined;
@@ -94,6 +97,10 @@ export async function findTranscript(agent: LiveAgent): Promise<string | undefin
       if (await exists(path)) return path;
     }
     return undefined;
+  }
+  if (agent.provider === "opencode") {
+    const db = opencodeDb();
+    return (await exists(db)) ? db : undefined;
   }
   const sessions = join(codexHome(), "sessions");
   const files = await readdir(sessions, { recursive: true }).catch(() => [] as string[]);

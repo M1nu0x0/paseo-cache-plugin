@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, appendFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyLine, emptyState, readAppended } from "../server/usage.ts";
-import { extractSessionIds, listAgents } from "../server/agents.ts";
+import { DatabaseSync } from "node:sqlite";
+import { applyLine, emptyState, readAppended, readOpencode } from "../server/usage.ts";
+import { extractSessionIds, findTranscript, listAgents } from "../server/agents.ts";
 import { pillLabel } from "../shared/format.ts";
 
 const claudeLine = (id: string, usage: object, extra: object = {}) =>
@@ -115,7 +116,7 @@ test("listAgents pages through the public agent list and keeps unarchived known 
   const agent = (id: string, extra: object = {}) =>
     ({ agent: { id, provider: "claude", cwd: "/w", workspaceId: "ws", archivedAt: null, persistence: { sessionId: `s-${id}` }, ...extra } });
   const pages: Record<string, object> = {
-    first: { entries: [agent("a1"), agent("a2", { archivedAt: "2026-12-01T00:00:00Z" }), agent("a3", { provider: "opencode" })], pageInfo: { hasMore: true, nextCursor: "c2" } },
+    first: { entries: [agent("a1"), agent("a2", { archivedAt: "2026-12-01T00:00:00Z" }), agent("a3", { provider: "omp" }), agent("a6", { provider: "opencode" })], pageInfo: { hasMore: true, nextCursor: "c2" } },
     c2: { entries: [agent("a4", { workspaceId: undefined }), agent("a5", { provider: "agy", persistence: { sessionId: "conv-5" } })], pageInfo: { hasMore: false, nextCursor: null } },
   };
   const cursors: (string | undefined)[] = [];
@@ -124,7 +125,7 @@ test("listAgents pages through the public agent list and keeps unarchived known 
   const agents = await listAgents(paseo);
 
   assert.deepEqual(cursors, [undefined, "c2"]);
-  assert.deepEqual(agents.map((a) => [a.id, a.provider, a.sessionIds]), [["a1", "claude", ["s-a1"]], ["a5", "antigravity", ["conv-5"]]]);
+  assert.deepEqual(agents.map((a) => [a.id, a.provider, a.sessionIds]), [["a1", "claude", ["s-a1"]], ["a6", "opencode", ["s-a6"]], ["a5", "antigravity", ["conv-5"]]]);
 });
 
 test("readAppended reads lines longer than one chunk with multibyte text", async () => {
@@ -135,4 +136,27 @@ test("readAppended reads lines longer than one chunk with multibyte text", async
   const state = await readAppended(path, "claude", emptyState());
 
   assert.deepEqual([state.input, state.output, state.byMessage.size], [8, 10, 2]);
+});
+
+test("opencode totals come from the session row, with cache reads and writes added to input", async () => {
+  const data = await mkdtemp(join(tmpdir(), "cache-plugin-"));
+  await mkdir(join(data, "opencode"));
+  const db = new DatabaseSync(join(data, "opencode", "opencode.db"));
+  db.exec("CREATE TABLE session_v2 (id text PRIMARY KEY, tokens_input integer, tokens_output integer, tokens_reasoning integer, tokens_cache_read integer, tokens_cache_write integer)");
+  db.exec("INSERT INTO session_v2 VALUES ('ses_other', 1, 1, 1, 1, 1), ('ses_1', 16676, 900, 46, 75776, 24)");
+  db.close();
+  const before = { data: process.env.XDG_DATA_HOME, db: process.env.OPENCODE_DB };
+  process.env.XDG_DATA_HOME = data;
+  delete process.env.OPENCODE_DB;
+  try {
+    const path = await findTranscript({ id: "a", workspaceId: "ws", provider: "opencode", cwd: "/w", sessionIds: ["ses_1"] });
+
+    assert.equal(path, join(data, "opencode", "opencode.db"));
+    assert.deepEqual(await readOpencode(path!, ["ses_missing", "ses_1"]), { input: 92476, cached: 75776, output: 946 });
+    assert.equal(await readOpencode(path!, ["ses_missing"]), undefined);
+  } finally {
+    for (const [key, value] of [["XDG_DATA_HOME", before.data], ["OPENCODE_DB", before.db]] as const) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
 });
